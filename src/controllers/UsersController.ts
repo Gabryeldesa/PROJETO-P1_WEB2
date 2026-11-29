@@ -4,20 +4,21 @@ import { Not } from 'typeorm';
 import { AppDataSource } from '../data-source';
 import { Users } from '../entity/Users';
 import { PaginationService } from '../services/PaginationService';
+import { verifyToken } from '../middlewares/authMiddleware';
 
 const router = express.Router();
 
 const relations = { situation: true };
 
 // Listar usuários
-router.get('/users', async (req: Request, res: Response) => {
+router.get('/users', verifyToken, async (req: Request, res: Response) => {
   try {
     const userRepository = AppDataSource.getRepository(Users);
 
     const page = Number(req.query.page) || 1;
     const limit = Number(req.query.limit) || 10;
 
-    const result = await PaginationService.paginate(userRepository, page, limit, { id: "DESC" }, relations);
+    const result = await PaginationService.paginate(userRepository, page, limit, { id: "DESC" }, { situation: true });
 
     res.status(200).json(result);
     return;
@@ -39,7 +40,7 @@ router.get('/users', async (req: Request, res: Response) => {
 });
 
 // Visualizar um usuário
-router.get('/users/:id', async (req: Request, res: Response) => {
+router.get('/users/:id', verifyToken, async (req: Request, res: Response) => {
   try {
     const { id } = req.params as { id: string };
 
@@ -47,7 +48,7 @@ router.get('/users/:id', async (req: Request, res: Response) => {
 
     const user = await userRepository.findOne({
       where: { id: parseInt(id) },
-      relations: relations,
+      relations: {"situation": true},
     });
 
     if (!user) {
@@ -69,7 +70,7 @@ router.get('/users/:id', async (req: Request, res: Response) => {
 });
 
 // Cadastrar usuário
-router.post("/users", async (req: Request, res: Response) => {
+router.post("/users", verifyToken, async (req: Request, res: Response) => {
   try {
     var data = req.body;
 
@@ -95,6 +96,8 @@ router.post("/users", async (req: Request, res: Response) => {
       return;
     }
 
+    //data.password = await bcrypt.hash(data.password, 10);
+
     const newUser = userRepository.create(data);
 
     await userRepository.save(newUser);
@@ -119,7 +122,7 @@ router.post("/users", async (req: Request, res: Response) => {
 });
 
 // Editar usuário
-router.put("/users/:id", async (req: Request, res: Response) => {
+router.put("/users/:id", verifyToken, async (req: Request, res: Response) => {
   try {
     const { id } = req.params as { id: string };
 
@@ -181,8 +184,58 @@ router.put("/users/:id", async (req: Request, res: Response) => {
   }
 });
 
+// Editar senha do usuário
+router.put("/users-password/:id", verifyToken, async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params as { id: string };
+
+    const data = req.body;
+
+    const schema = yup.object().shape({
+      password: yup.string().required("O campo senha é obrigatório!").min(6, "A senha deve ter no mínimo 6 caracteres!"),
+    });
+
+    await schema.validate(data, { abortEarly: false });
+
+    const userRepository = AppDataSource.getRepository(Users);
+
+    const user = await userRepository.findOneBy({ id: parseInt(id) });
+
+    if (!user) {
+      res.status(404).json({
+        message: "Usuário não encontrado!",
+      });
+      return;
+    }
+
+    // Criptografar a senha antes de salvar
+    //data.password = await bcrypt.hash(data.password, 10);
+
+    userRepository.merge(user, data);
+
+    const updateUser = await userRepository.save(user);
+
+    res.status(200).json({
+      message: "Senha do usuário atualizada com sucesso!",
+      user: updateUser,
+    });
+
+  } catch (error) {
+    if (error instanceof yup.ValidationError) {
+      res.status(400).json({
+        message: error.errors
+      });
+      return;
+    }
+
+    res.status(500).json({
+      message: "Erro ao editar senha do usuário!",
+    });
+  }
+});
+
 // Apagar usuário
-router.delete("/users/:id", async (req: Request, res: Response) => {
+router.delete("/users/:id", verifyToken, async (req: Request, res: Response) => {
   try {
     const { id } = req.params as { id: string };
 

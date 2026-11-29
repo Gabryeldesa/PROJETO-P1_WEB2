@@ -6,6 +6,7 @@ interface PaginationResult<T> {
     correctedPage: number;
     lastPage: number;
     totalRecords: number;
+    relations?: FindOptionsRelations<T>;
 }
 
 export class PaginationService {
