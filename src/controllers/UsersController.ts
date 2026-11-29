@@ -72,12 +72,12 @@ router.get('/users/:id', verifyToken, async (req: Request, res: Response) => {
 // Cadastrar usuário
 router.post("/users", verifyToken, async (req: Request, res: Response) => {
   try {
-    var data = req.body;
+    const { recoverPassword, ...data } = req.body ?? {};
 
-    const schema = yup.object().shape({
+    const schema = yup.object().typeError("O corpo da requisição deve ser um objeto!").shape({
       name: yup.string().required("O campo nome é obrigatório!").min(3, "O campo nome deve ter no mínimo 3 caracteres!"),
       email: yup.string().email("E-mail inválido!").required("O campo e-mail é obrigatório!"),
-      password: yup.string().required("O campo senha é obrigatório!").min(6, "O campo senha deve ter no mínimo 6 caracteres!"),
+      password: yup.string().typeError("O campo senha deve ser um texto!").required("O campo senha é obrigatório!").min(6, "O campo senha deve ter no mínimo 6 caracteres!"),
       situation: yup.number().required("O campo situação é obrigatório!"),
     });
 
@@ -96,7 +96,7 @@ router.post("/users", verifyToken, async (req: Request, res: Response) => {
       return;
     }
 
-    //data.password = await bcrypt.hash(data.password, 10);
+    data.password = await Users.hashPassword(data.password);
 
     const newUser = userRepository.create(data);
 
@@ -128,7 +128,7 @@ router.put("/users/:id", verifyToken, async (req: Request, res: Response) => {
 
     const data = req.body;
 
-    const schema = yup.object().shape({
+    const schema = yup.object().typeError("O corpo da requisição deve ser um objeto!").shape({
       name: yup.string().required("O campo nome é obrigatório!").min(3, "O campo nome deve ter no mínimo 3 caracteres!"),
       email: yup.string().email("E-mail inválido!").required("O campo e-mail é obrigatório!"),
       situation: yup.number().required("O campo situação é obrigatório!"),
@@ -161,7 +161,8 @@ router.put("/users/:id", verifyToken, async (req: Request, res: Response) => {
       return;
     }
 
-    userRepository.merge(user, data);
+    const { password, recoverPassword, ...profile } = data;
+    userRepository.merge(user, profile);
 
     const updateUser = await userRepository.save(user);
 
@@ -191,8 +192,8 @@ router.put("/users-password/:id", verifyToken, async (req: Request, res: Respons
 
     const data = req.body;
 
-    const schema = yup.object().shape({
-      password: yup.string().required("O campo senha é obrigatório!").min(6, "A senha deve ter no mínimo 6 caracteres!"),
+    const schema = yup.object().typeError("O corpo da requisição deve ser um objeto!").shape({
+      password: yup.string().typeError("O campo senha deve ser um texto!").required("O campo senha é obrigatório!").min(6, "A senha deve ter no mínimo 6 caracteres!"),
     });
 
     await schema.validate(data, { abortEarly: false });
@@ -208,11 +209,7 @@ router.put("/users-password/:id", verifyToken, async (req: Request, res: Respons
       return;
     }
 
-    // Criptografar a senha antes de salvar
-    //data.password = await bcrypt.hash(data.password, 10);
-
-    userRepository.merge(user, data);
-
+    user.password = await Users.hashPassword(data.password);
     const updateUser = await userRepository.save(user);
 
     res.status(200).json({

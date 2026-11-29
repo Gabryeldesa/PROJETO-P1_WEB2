@@ -17,9 +17,12 @@ export class AuthService {
      */
     async login(email: string, password: string): Promise<{ id: number; name: string; email: string; token: string }> {
 
-        const user = await this.userRepository.findOne({ where: { email } });
+        const user = await this.userRepository.findOne({
+            where: { email },
+            select: { id: true, name: true, email: true, password: true },
+        });
 
-        if (!user) {
+        if (!user?.password) {
             throw new Error("Usuário ou senha inválidos!");
         }
 

@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { ErrorRequestHandler } from 'express';
 
 import dotenv from 'dotenv';
 dotenv.config();
@@ -10,6 +10,13 @@ const app = express();
 app.set('json spaces', 2);
 
 app.use(express.json());
+
+const handleJsonError: ErrorRequestHandler = (error, _req, res, _next) => {
+  const status = error.status >= 400 && error.status < 500 ? error.status : 500;
+  res.status(status).json({ message: 'Não foi possível processar o corpo da requisição.' });
+};
+
+app.use(handleJsonError);
 
 app.use(cors());
 

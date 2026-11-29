@@ -49,7 +49,7 @@ Nas cinco tabelas de aplicação, `id` é uma chave primária `INT` autoincremen
 | Entidade e tabela | Campos específicos e responsabilidade |
 |---|---|
 | [Situations](src/entity/Situations.ts), `situations` | `nameSituation VARCHAR(255)` único. Agrupa usuários por situação. |
-| [Users](src/entity/Users.ts), `users` | `name`, `email`, `password`, `recoverPassword` e o campo legado `slug` usam `VARCHAR(255)`. `email` e `recoverPassword` têm unicidade no banco consultado. `recoverPassword` e `slug` aceitam nulo. A associação `situation` usa `situationId INT` no código atual. A entidade também define os hooks de hash e o método de comparação de senha. |
+| [Users](src/entity/Users.ts), `users` | `name`, `email`, `password`, `recoverPassword` e o campo legado `slug` usam `VARCHAR(255)`. `email` e `recoverPassword` têm unicidade no banco consultado. `recoverPassword` e `slug` aceitam nulo. A associação `situation` usa `situationId INT`. A entidade centraliza a geração do hash bcrypt, a comparação de senha e a serialização dos atributos permitidos. |
 | [Products](src/entity/Products.ts), `products` | `name VARCHAR(255)`, `slug VARCHAR(255)` único, `description LONGTEXT`, `price DECIMAL(65,2)`, `productSituationId INT` e `productCategoryId INT`. Os dois campos novos aceitam nulo para registros legados. O código tipa preço como `number \| string \| null`, sem conversão explícita na resposta. |
 | [ProductCategories](src/entity/ProductCategories.ts), `product_categories` | `name VARCHAR(255)` único. Classifica os produtos. |
 | [ProductSituations](src/entity/ProductSituations.ts), `product_situations` | `name VARCHAR(255)` único. Representa o estado de um produto. |
@@ -59,11 +59,11 @@ As associações usam `@OneToMany` no lado pai e `@ManyToOne` com `@JoinColumn` 
 
 | Relação | Chave estrangeira no modelo atual | Exclusão do pai no MySQL consultado |
 |---|---|---|
-| Situação → usuários | `users.situationId → situations.id`, ainda `situation_id` no banco local | `CASCADE` |
+| Situação → usuários | `users.situationId → situations.id` | `CASCADE` |
 | Categoria → produtos | `products.productCategoryId → product_categories.id` | `NO ACTION` |
 | Situação de produto → produtos | `products.productSituationId → product_situations.id` | `NO ACTION` |
 
-O banco local ainda tem o esquema anterior à migration de adequação. Há também diferenças preexistentes entre os metadados das entidades e o banco quanto a `users.password`, `users.slug` e `products.slug`, discriminadas na auditoria.
+O MySQL local tem o esquema atualizado, com seis tabelas e três chaves estrangeiras. As diferenças entre os metadados das entidades e o banco quanto a `users.password`, `users.slug` e `products.slug` estão discriminadas na [auditoria](AUDITORIA_DER.md).
 
 ## 5. Controllers e catálogo de endpoints
 
@@ -75,7 +75,7 @@ Cada método listado em uma linha representa uma rota registrada. Os parâmetros
 | `POST /` | Público | Login com `email` e `password`. |
 | `GET /validate-token` | JWT | Retorna o identificador extraído do token validado. |
 | `POST /new-users` | Público | Cadastra usuário com `name`, `email`, `password` e `situation`. |
-| `POST /recover-password` | Público | Solicita recuperação com `email` e `urlRecoverPassword`. |
+| `POST /recover-password` | Público | Solicita recuperação com `email` e `urlRecoverPassword`. O link segue por e-mail e a resposta contém uma mensagem de status. |
 | `POST /validate-recover-password` | Público | Confere o par `email` e `recoverPassword`. |
 | `PUT /update-password` | Público | Redefine a senha mediante `email` e chave de recuperação. |
 | `GET /test-connection` | Público | Retorna confirmação HTTP da API, sem consulta ao MySQL nesse handler. |
@@ -106,10 +106,18 @@ Os cadastros normalmente retornam HTTP 201. Consultas, edições e exclusões be
 - Usuários usam Yup para exigir nome com ao menos três caracteres, e-mail válido e situação numérica no cadastro e na edição cadastral. Senhas informadas nas rotas específicas têm mínimo de seis caracteres. Login verifica a presença de e-mail e senha antes de chamar o serviço.
 - Produtos exigem nome e slug de três a 255 caracteres, descrição de ao menos dez caracteres, preço positivo com até duas casas decimais e identificadores numéricos para categoria e situação. Os handlers validam o objeto recebido; o valor convertido pelo Yup não é usado como novo corpo.
 - Situações de usuário exigem nome de ao menos três caracteres. Categorias e situações de produto verificam a presença de `name` no cadastro. Suas edições usam `merge` com o corpo recebido.
-- [AuthService](src/services/AuthService.ts) busca por e-mail, usa `comparePassword` e assina JWT com o identificador do usuário, validade de sete dias e segredo definido no ambiente.
+- [AuthService](src/services/AuthService.ts) busca por e-mail, seleciona explicitamente o hash, usa `comparePassword` e assina JWT com o identificador do usuário, validade de sete dias e segredo definido no ambiente.
 - [verifyToken](src/middlewares/authMiddleware.ts) verifica o cabeçalho `Authorization: Bearer <token>`. Em caso de sucesso preenche `req.user.id`. Em caso de ausência ou erro, retorna HTTP 401. As rotas protegidas verificam autenticidade do JWT. O código não implementa papéis nem checagem de propriedade sobre o usuário identificado na URL.
 
-O fluxo em [AuthController.ts](src/controllers/AuthController.ts) procura o usuário pelo e-mail e gera uma chave aleatória de 32 bytes codificada em hexadecimal. A chave é gravada em `recoverPassword`. O Nodemailer envia mensagens de texto e HTML com um link montado a partir da URL recebida. O handler devolve HTTP 200 no callback tanto para envio bem-sucedido quanto para falha SMTP, com mensagens distintas. O sucesso inclui o link e a chave na resposta. Uma segunda rota consulta e-mail e chave, e a redefinição grava a nova senha e limpa `recoverPassword`.
+O fluxo procura o usuário por e-mail, gera uma chave aleatória de 32 bytes codificada em hexadecimal e atualiza somente `recoverPassword`. O Nodemailer envia o link em texto e HTML, usando a URL de destino recebida. O callback devolve HTTP 200 com mensagens distintas para sucesso e falha SMTP. A resposta HTTP contém apenas uma mensagem, e o e-mail carrega a chave e o link. A validação verifica a existência do par e-mail e chave. A redefinição grava o novo hash e limpa a chave na mesma operação, condicionada à chave vigente. [AuthController.ts](src/controllers/AuthController.ts)
+
+### Manutenção do hash bcrypt
+
+A redefinição originalmente retornava HTTP 200, mas o login com a nova senha retornava HTTP 401. O controller gerava um hash e o hook `@BeforeUpdate` aplicava bcrypt novamente. Os hooks `@BeforeInsert` e `@BeforeUpdate` foram removidos. Cadastros, alteração direta, redefinição e seed agora chamam `Users.hashPassword` uma vez por senha nova. Editar o perfil ou solicitar a recuperação preserva o hash atual. A comparação continua aceitando hashes bcrypt válidos existentes. As contas afetadas pelo hash duplo precisam passar por nova redefinição. [Users.ts](src/entity/Users.ts), [UsersController.ts](src/controllers/UsersController.ts), [AuthController.ts](src/controllers/AuthController.ts), [CreateUsersSeeds.ts](src/Seeds/CreateUsersSeeds.ts)
+
+### Proteção das respostas e dos logs
+
+A listagem de usuários inicialmente devolvia `password` e `recoverPassword`. A entidade hoje marca ambos com `select: false` e oferece `toJSON` com lista de atributos permitidos, inclusive para respostas de gravação em que a entidade tem um hash em memória. A paginação e o carregamento da situação foram preservados. Os cadastros e a edição cadastral descartam chaves de recuperação recebidas no corpo. O log SQL está desabilitado. Os erros de SMTP, conexão, seeds e leitura de JSON recebem tratamento que evita imprimir os objetos originais ou reproduzir o corpo da requisição. [Users.ts](src/entity/Users.ts), [UsersController.ts](src/controllers/UsersController.ts), [AuthController.ts](src/controllers/AuthController.ts), [data-source.ts](src/data-source.ts), [run-seeds.ts](src/run-seeds.ts), [index.ts](src/index.ts)
 
 ## 7. Serviço de paginação
 
@@ -119,7 +127,7 @@ O fluxo em [AuthController.ts](src/controllers/AuthController.ts) procura o usu�
 
 As migrations históricas criam `situations`, `users`, `product_categories`, `product_situations` e `products`; também adicionam senha e recuperação a usuários e o slug aos dois tipos de cadastro. O TypeORM registra as migrations aplicadas em `migrations`. Ele usa o sufixo da classe para ordenar a execução. Dois sufixos históricos colocam adições de colunas antes da criação das tabelas das quais dependem; a sequência automática para um banco vazio requer correção antes de ser usada. O histórico completo consta em [AUDITORIA_DER.md](AUDITORIA_DER.md).
 
-[AlignSchemaWithDer1795905462832](src/migration/1795905462832-AlignSchemaWithDer.ts) renomeia a coluna da FK de usuários e adiciona os campos de produto ausentes. A migration consulta a existência das colunas antes de emitir o SQL e bloqueia a reversão que removeria os campos. Ela continua pendente no banco local.
+[AlignSchemaWithDer1795905462832](src/migration/1795905462832-AlignSchemaWithDer.ts) renomeou a coluna da FK de usuários e adicionou os campos de produto. A migration consulta a existência das colunas antes de emitir o SQL e bloqueia a reversão que removeria os campos. As dez migrations estão aplicadas no banco local.
 
 [run-seeds.ts](src/run-seeds.ts) executa [situações de usuário](src/Seeds/CreateSituationsSeeds.ts), [usuários](src/Seeds/CreateUsersSeeds.ts), [situações de produto](src/Seeds/CreateProductSituationsSeeds.ts), [categorias](src/Seeds/CreateProductCategoriesSeeds.ts) e [produtos](src/Seeds/CreateProductsSeeds.ts), nessa ordem. Cada seed pula a carga se a tabela correspondente já tiver registros. Usuários e produtos dependem de relações de identificador 1; os produtos também informam slug, descrição e preço. O runner fecha o DataSource ao final do bloco protegido por `finally`. A importação de `data-source.ts` inicia uma conexão e o runner também chama `initialize()`; esse fluxo de inicialização merece teste específico.
 
@@ -127,8 +135,8 @@ As migrations históricas criam `situations`, `users`, `product_categories`, `pr
 
 | Item | Antes | Código atual |
 |---|---|---|
-| Descrição e preço | Recebidos pelo CRUD e informados pelas seeds, sem mapeamento nem colunas no banco consultado. | Mapeados na entidade e adicionados pela migration pendente como `LONGTEXT NULL` e `DECIMAL(65,2) NULL`. |
-| FK de situação | `situation_id` na entidade e no banco. | `situationId` no mapeamento; renomeação pendente no banco. |
+| Descrição e preço | Recebidos pelo CRUD e informados pelas seeds, sem mapeamento nem colunas. | Mapeados na entidade e presentes no banco como `LONGTEXT NULL` e `DECIMAL(65,2) NULL`. |
+| FK de situação | `situation_id` na entidade e no banco. | `situationId` no mapeamento e no banco, com a referência preservada. |
 | Nome físico de usuários | Entidade declarava `Users`, enquanto o banco consultado usa `users`. | A entidade declara `users`. A classe TypeScript continua `Users`. |
 | Slug de usuário | Campo legado fora do DER. | Mantido para evitar uma remoção de esquema e preservar o contrato existente. Nenhuma rota específica de slug de usuário foi encontrada. |
 
@@ -136,14 +144,16 @@ O valor `DECIMAL(2)` da imagem não expressa duas casas decimais em MySQL. A esc
 
 ## 10. Verificações e limitações
 
-Em 28/11/2026, `npm run build` e `git diff --check` passaram. `npm test` encerrou com código 1 e `Error: no test specified`. Uma verificação local montou os controllers compilados em uma instância Express temporária e checou quatro respostas. `GET /test-connection` retornou 200, `GET /users` sem JWT retornou 401, `POST /` com corpo vazio retornou 400 e `POST /products` com corpo vazio retornou 400. A inspeção dos metadados e do SQL de inserção gerado pelo TypeORM confirmou os mapeamentos sem emitir escritas. A consulta somente leitura ao MySQL 8.0.46 confirmou as três FKs existentes e nove migrations aplicadas, com a adequação pendente.
+Os testes manuais fornecidos confirmaram o cadastro e a edição de produto, as quatro rejeições por validação ou duplicidade e a preservação dos dados no MySQL. A equipe também confirmou a persistência de descrição, preço e slug, as relações por `INNER JOIN` e a geração do DER atualizado no Workbench. No fluxo de senha, houve entrega no Mailtrap, redefinição bem-sucedida, login com a nova senha e rejeição da senha anterior e da chave usada. Na regressão de segurança, a listagem e a visualização ocultaram os campos sensíveis, JWT ausente ou inválido retornou HTTP 401 e a nova solicitação entregou o e-mail sem expor o link no JSON. Os resultados, tempos e fases estão na [auditoria](AUDITORIA_DER.md).
 
-Permanecem por verificar o fluxo completo de CRUD, persistência e leitura de descrição e preço, autenticação bem-sucedida, entrega SMTP e execução de seeds. Possíveis melhorias extraídas da revisão do código:
+As regressões do Codex usaram HTTP e MySQL real com SMTP simulado. O teste do hash também simulou os repositórios da seed. A regressão de segurança verificou 21 respostas, incluindo falha SMTP sem exposição da chave no log. Os registros temporários foram revertidos. `npm run build` passou na validação anterior e no resultado final fornecido. A revisão confirmou `tsc --noEmit`, `git diff --check`, conexão de leitura e dez migrations aplicadas. `npm test` encerrou com código 1 e `Error: no test specified`.
 
-- Centralizar o hash de senha. A entidade reprocessa qualquer senha presente em `@BeforeUpdate`, e alguns handlers também aplicam bcrypt explicitamente. Isso cria risco de hash duplicado ou reprocessamento em alterações de outros campos. Validar esses caminhos com testes de integração.
-- Usar DTOs de resposta e regras de autorização por recurso. Alguns handlers devolvem entidades de usuário diretamente, com campos sensíveis no mapeamento, e a conferência do JWT não limita o usuário-alvo.
-- Dar expiração às chaves de recuperação, restringir a origem do link e evitar devolver a chave nas respostas. Verificar o fluxo SMTP com um serviço de teste.
-- Uniformizar validações, status HTTP e limites de paginação. Cobrir inicialização, migrations em banco vazio e persistência de valores decimais em integração.
+Limitações e melhorias ainda abertas
+
+- Autorizar operações de usuários por papel ou propriedade. O middleware atual confere o JWT, e as rotas de catálogo estão públicas.
+- Restringir a origem do link de recuperação, evitar a distinção de e-mails cadastrados e estabelecer expiração e armazenamento protegido da chave.
+- Uniformizar validações, status HTTP e limites de paginação. Criar uma suíte de integração que cubra inicialização, seeds em conjunto e migrations em um banco vazio.
+- Definir como alinhar as restrições de nulabilidade e unicidade que diferem entre entidade, DER e banco. Preservar a possibilidade de ler dados legados até que haja uma política de preenchimento.
 
 ## 11. Instalação, configuração e execução
 
@@ -165,7 +175,7 @@ npm ci
 npm run build
 ```
 
-4. Para um banco existente com o histórico original registrado, confira as migrations e aplique a pendente. Um banco vazio exige resolver previamente a ordem histórica descrita na seção 8.
+4. Para um banco existente com o histórico original registrado, consulte o estado. Execute `migration:run` apenas se houver migrations pendentes. No ambiente auditado, todas já estão aplicadas. Um banco vazio exige resolver previamente a ordem histórica descrita na seção 8.
 
 ```sh
 npx typeorm migration:show -d dist/data-source.js
@@ -186,3 +196,7 @@ npm start
 ```
 
 Para desenvolvimento interativo, `npm run start:watch` executa o compilador em observação e o Node em modo de reinício automático.
+
+### Compatibilidade do README
+
+Os requisitos, o comando de desenvolvimento e o caminho do DataSource compilado no [README.md](README.md) continuam compatíveis. O README menciona `.env.example`, mas o arquivo no repositório é [.env.exemple](.env.exemple). Também apresenta apenas a configuração do banco no guia de início, embora JWT e SMTP dependam das variáveis listadas acima. A sequência de uso deve garantir a compilação antes da CLI e a conclusão das migrations antes do uso da API e das seeds. A orientação histórica de executar todas as migrations em um banco vazio precisa da ressalva da seção 8.

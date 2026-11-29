@@ -19,7 +19,7 @@ export const AppDataSource = new DataSource({
     password: process.env.DB_PASSWORD,
     database: process.env.DB_DATABASE,
     synchronize: false,
-    logging: true,
+    logging: false,
     entities: [Situations, Users, ProductCategories, ProductSituations, Products],
     subscribers: [],
     migrations: [__dirname + "/migration/*.js"],
@@ -29,4 +29,4 @@ AppDataSource.initialize()
   .then(() => {
     console.log('conexão do banco de dados realizado com sucesso!');
   })
-  .catch((error) => console.log('Erro na conexão com o banco de dados', error));
+  .catch(() => console.error('Erro na conexão com o banco de dados.'));

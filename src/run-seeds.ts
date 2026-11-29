@@ -24,12 +24,15 @@ const runSeeds = async () => {
         await productCategoriesSeed.run(AppDataSource);
         await productsSeed.run(AppDataSource);
 
-    } catch (error) {
-        console.error("Erro ao executar o seed: ", error);
+    } catch {
+        console.error("Erro ao executar o seed.");
     } finally {
         await AppDataSource.destroy();
         console.log("Conexão com o banco de dados encerrada.");
     }
 };
 
-runSeeds();
+runSeeds().catch(() => {
+    console.error("Erro ao inicializar ou encerrar a conexão das seeds.");
+    process.exitCode = 1;
+});

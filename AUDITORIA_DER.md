@@ -1,8 +1,6 @@
 # Auditoria técnica do DER
 
-Data da verificação local de leitura e compilação: 28/11/2026.
-
-O código foi comparado com o DER fornecido, com o [histórico de migrations](src/migration) e com os metadados do MySQL 8.0.46. O banco configurado tem as seis tabelas esperadas e as três FKs do domínio. **A conformidade integral permanece pendente.** As correções de mapeamento estão no código, mas a migration correspondente ainda não está aplicada no banco consultado.
+O código foi comparado com o DER fornecido, com o [histórico de migrations](src/migration) e com os metadados do MySQL 8.0.46. O banco configurado tem as seis tabelas, as três FKs e as dez migrations aplicadas. A equipe confirmou a geração do DER atualizado por engenharia reversa no MySQL Workbench e verificou a persistência dos dados e os vínculos com consultas SQL e `INNER JOIN`.
 
 ## 1. Conferência dos atributos
 
@@ -13,12 +11,12 @@ Na classificação abaixo, **CORRIGIDO** identifica uma mudança já incorporada
 | `situations` | `id INT` PK, `nameSituation VARCHAR(255)`, `createdAt TIMESTAMP`, `updatedAt TIMESTAMP` | **CONFORME.** Todos presentes no banco e no mapeamento. Nome único e colunas obrigatórias no banco. |
 | `users` | `id INT` PK, `name VARCHAR(255)`, `email VARCHAR(255)`, `recoverPassword VARCHAR(255)`, `createdAt TIMESTAMP`, `updatedAt TIMESTAMP` | **CONFORME.** Nome e e-mail obrigatórios no banco, e-mail único e chave de recuperação opcional e única. |
 | `users` | `password VARCHAR(255)` | **CONFORME** quanto ao tipo. **PENDENTE** quanto à paridade das restrições. A entidade declara unicidade e nulabilidade desativada; o banco permite nulo e não tem índice único para a senha. As rotas de cadastro exigem senha. |
-| `users` | `situationId INT` | **CORRIGIDO** na entidade. **PENDENTE** no banco, onde a coluna física permanece `situation_id INT NOT NULL` com FK válida. |
+| `users` | `situationId INT` | **CORRIGIDO.** A entidade e o banco usam `situationId INT NOT NULL`, com FK para `situations.id`. |
 | `users` | Nome físico da tabela | **CORRIGIDO** no decorator, de `Users` para `users`. **CONFORME** no MySQL consultado. |
-| `users` | `slug VARCHAR(255)` adicional | **DIVERGÊNCIA JUSTIFICADA.** Mantido para preservar o contrato e evitar remoção de coluna. O código não mostra uma funcionalidade dedicada a esse campo. O banco tem dois usuários e nenhum slug preenchido. A entidade marca o slug como único, mas o banco não; essa paridade de restrição também fica pendente de decisão. |
+| `users` | `slug VARCHAR(255)` adicional | **DIVERGÊNCIA JUSTIFICADA.** Mantido para preservar o contrato. O código não mostra uma funcionalidade dedicada a esse campo. A entidade declara unicidade e o banco permite valores repetidos; a paridade da restrição segue pendente de decisão. |
 | `products` | `id INT` PK, `name VARCHAR(255)`, `productSituationId INT`, `productCategoryId INT`, `createdAt TIMESTAMP`, `updatedAt TIMESTAMP` | **CONFORME.** Todos presentes, com as duas FKs obrigatórias no banco. |
 | `products` | `slug VARCHAR(255)` | **CONFORME** em tipo e unicidade. **PENDENTE** quanto à paridade de nulabilidade. O banco permite nulo, enquanto o modelo e as validações exigem slug. |
-| `products` | `description LONGTEXT`, `price DECIMAL(2)` na imagem | **CORRIGIDO** no modelo e na migration. **PENDENTE** no banco. **DIVERGÊNCIA JUSTIFICADA** na definição do preço e na nulabilidade temporária para dados legados. |
+| `products` | `description LONGTEXT`, `price DECIMAL(2)` na imagem | **CORRIGIDO** no modelo e no banco. **DIVERGÊNCIA JUSTIFICADA** na precisão e escala do preço e na nulabilidade para dados legados. |
 | `product_categories` | `id INT` PK, `name VARCHAR(255)`, `createdAt TIMESTAMP`, `updatedAt TIMESTAMP` | **CONFORME.** Todos presentes, com nome único e colunas obrigatórias no banco. |
 | `product_situations` | `id INT` PK, `name VARCHAR(255)`, `createdAt TIMESTAMP`, `updatedAt TIMESTAMP` | **CONFORME.** Todos presentes, com nome único e colunas obrigatórias no banco. |
 | `migrations` | `id INT` PK, `timestamp BIGINT`, `name VARCHAR(255)` | **CONFORME.** As três colunas são obrigatórias e o identificador é autoincrementável. A tabela é administrada pelo TypeORM e não consta no conjunto de entidades do [DataSource](src/data-source.ts). |
@@ -31,7 +29,7 @@ Em MySQL, `DECIMAL(2)` tem precisão 2 e escala padrão 0. A escala 2 de `DECIMA
 
 | Relação | Evidência no MySQL local | Classificação |
 |---|---|---|
-| `situations → users` | `users.situation_id → situations.id`, `ON DELETE CASCADE`, `ON UPDATE NO ACTION`. | **CONFORME** na referência e no vínculo 1:N. **PENDENTE** a renomeação física para `situationId`. |
+| `situations → users` | `users.situationId → situations.id`, com regra histórica `ON DELETE CASCADE` e `ON UPDATE NO ACTION`. | **CONFORME** na referência e no vínculo 1:N. |
 | `product_categories → products` | `products.productCategoryId → product_categories.id`, `NO ACTION` na exclusão e na atualização. | **CONFORME** na referência e no vínculo 1:N. |
 | `product_situations → products` | `products.productSituationId → product_situations.id`, `NO ACTION` na exclusão e na atualização. | **CONFORME** na referência e no vínculo 1:N. |
 
@@ -39,7 +37,7 @@ Os decorators das [entidades](src/entity) mapeiam os lados `ManyToOne` e `OneToM
 
 ## 3. Histórico observado
 
-O comando `npx typeorm migration:show -d dist/data-source.js` listou nove migrations aplicadas e uma pendente. Os números abaixo são os IDs registrados. A exibição do TypeORM usa a ordem dos timestamps das classes.
+O comando `npx typeorm migration:show -d dist/data-source.js` confirmou as dez migrations aplicadas e nenhuma pendente. Os números abaixo são os IDs registrados. A exibição do TypeORM usa a ordem dos timestamps das classes.
 
 | ID | Classe | Resultado da consulta |
 |---|---|---|
@@ -52,24 +50,69 @@ O comando `npx typeorm migration:show -d dist/data-source.js` listou nove migrat
 | 7 | `AddSlugToProducts1747715079861` | Aplicada |
 | 8 | `AddSlugToUsers1795900000000` | Aplicada |
 | 9 | `AddRecoverPasswordToUsers1795905462831` | Aplicada |
-| — | `AlignSchemaWithDer1795905462832` | **PENDENTE** |
+| 10 | `AlignSchemaWithDer1795905462832` | Aplicada |
 
 `AddPasswordToUsers1747716888375` e `AddSlugToProducts1747715079861` têm sufixos anteriores aos das classes que criam as tabelas. A ordenação da CLI confirmou o problema para uma instalação vazia. A execução sobre banco vazio ficou **NÃO VERIFICADA** e a correção da ordem é **PENDENTE**. A migration histórica de slug de usuário usa `Users` com inicial maiúscula, o que também merece verificação em instalação com distinção de caixa. O histórico aplicado foi preservado.
 
-A adequação anterior modificou [Products.ts](src/entity/Products.ts) e [Users.ts](src/entity/Users.ts) e criou [AlignSchemaWithDer](src/migration/1795905462832-AlignSchemaWithDer.ts). Nesta etapa foram criados apenas este documento e [RELATORIO_TECNICO.md](RELATORIO_TECNICO.md).
+A adequação anterior modificou [Products.ts](src/entity/Products.ts) e [Users.ts](src/entity/Users.ts) e criou [AlignSchemaWithDer](src/migration/1795905462832-AlignSchemaWithDer.ts). A revisão final atualizou apenas este documento e [RELATORIO_TECNICO.md](RELATORIO_TECNICO.md).
 
-## 4. Evidências e verificação funcional
+## 4. Evidências manuais fornecidas pela equipe
+
+Os tempos são medições individuais do Postman. O recebimento no Mailtrap e as verificações no Workbench e no MySQL são resultados manuais relatados pela equipe.
+
+### Produtos
+
+| Cenário | Resultado |
+|---|---|
+| Cadastro válido | HTTP 201, 125 ms |
+| Edição válida | HTTP 200, 85 ms |
+| Preço negativo | HTTP 400, 37 ms |
+| Preço com três casas decimais | HTTP 400, 15 ms |
+| Descrição ausente | HTTP 400, 10 ms |
+| Slug duplicado | HTTP 400, 17 ms |
+| Persistência de descrição, preço e slug | Confirmada no MySQL |
+| Preservação dos dados do produto após requisições inválidas | Confirmada por consulta SQL |
+
+### Recuperação de senha e regressão do bcrypt
+
+| Cenário | Resultado |
+|---|---|
+| Solicitação de recuperação | HTTP 200 |
+| Recebimento do e-mail | Confirmado no Mailtrap |
+| Validação da chave antes da correção | HTTP 200, 32 ms |
+| Redefinição inicial seguida de tentativa de login | HTTP 200 na redefinição e HTTP 401 no login com a nova senha |
+| Redefinição após a correção | HTTP 200, 100 ms |
+| Login com a nova senha | HTTP 200, 110 ms |
+| Login com a senha anterior | HTTP 401, 115 ms |
+| Validação da chave já utilizada | HTTP 404, 37 ms |
+
+A falha ocorria porque o controller aplicava bcrypt e o hook `@BeforeUpdate` voltava a aplicar bcrypt ao hash. `@BeforeInsert` também podia reprocessar uma senha já tratada no cadastro. A correção centralizou a geração em `Users.hashPassword`, removeu ambos os hooks e passou a atualizar apenas a chave na solicitação de recuperação. Na redefinição, o hash e a invalidação da chave são gravados juntos, condicionados à chave vigente. A edição de perfil preserva a senha. Hashes bcrypt válidos preexistentes continuam compatíveis. Contas com hash duplo precisam de nova redefinição. Arquivos da manutenção corretiva: [Users.ts](src/entity/Users.ts), [AuthController.ts](src/controllers/AuthController.ts), [UsersController.ts](src/controllers/UsersController.ts) e [CreateUsersSeeds.ts](src/Seeds/CreateUsersSeeds.ts).
+
+### Respostas e logs
+
+| Cenário | Resultado após a correção |
+|---|---|
+| Listagem autenticada sem os campos sensíveis no registro verificado | HTTP 200, 91 ms |
+| Visualização individual sem os campos sensíveis | HTTP 200, 39 ms |
+| Acesso sem token | HTTP 401, 23 ms |
+| Acesso com token inválido | HTTP 401, 13 ms |
+| Solicitação de recuperação sem chave nem link no JSON | HTTP 200, 2,54 s |
+| Recebimento do novo e-mail | Confirmado no Mailtrap |
+| Login após solicitar recuperação | HTTP 200, 129 ms |
+
+A entidade exclui os campos das consultas padrão com `select: false` e usa `toJSON` com lista de atributos permitidos. O login seleciona o hash explicitamente. A validação e a redefinição filtram pela chave sem devolvê-la. O controller envia o link apenas pelo e-mail e descarta chaves recebidas em cadastros e edições de perfil. O log SQL da aplicação está desabilitado e os handlers de erro evitam registrar detalhes potencialmente sensíveis. [Users.ts](src/entity/Users.ts), [AuthService.ts](src/services/AuthService.ts), [AuthController.ts](src/controllers/AuthController.ts), [UsersController.ts](src/controllers/UsersController.ts), [data-source.ts](src/data-source.ts), [index.ts](src/index.ts), [run-seeds.ts](src/run-seeds.ts)
+
+## 5. Verificações executadas pelo Codex
 
 | Verificação | Resultado |
 |---|---|
-| `npm run build` e `git diff --check` | **CONFORME.** Saída 0. |
-| `npm test` | **NÃO VERIFICADO** por suíte automatizada. O script retornou código 1 e `Error: no test specified`. |
-| Consultas ao MySQL | **CONFORME** para conexão de leitura. Consultas a `information_schema.COLUMNS`, `KEY_COLUMN_USAGE` e `REFERENTIAL_CONSTRAINTS` registraram atributos, PKs, FKs e regras. A contagem confirmou um produto legado. |
-| Metadados TypeORM e SQL gerado | **CORRIGIDO** no código. A verificação confirmou `description` como `longtext`, preço com precisão 65 e escala 2, join em `situationId` e valor fracionário no parâmetro do SQL gerado. Nenhum INSERT foi enviado ao banco. |
-| Respostas HTTP locais | **CONFORME** nos quatro casos checados com os controllers compilados. `GET /test-connection` retornou 200, `GET /users` sem token retornou 401, `POST /` com corpo vazio retornou 400 e `POST /products` com corpo vazio retornou 400. |
-| Aplicação da migration, persistência e leitura de `description` e `price` | Aplicação **PENDENTE** e persistência **NÃO VERIFICADA**. O esquema consultado ainda não tem as duas colunas. |
-| CRUD completo, login válido, hash durante atualizações, recuperação e entrega SMTP, execução das seeds | Implementações identificadas no código. Seus fluxos de ponta a ponta ficaram **NÃO VERIFICADOS**. |
+| Compilação e checagem de alterações | `npm run build` passou nas correções anteriores e no resultado final informado. Nesta revisão, `tsc --noEmit` passou e `git diff --check` não apontou inconsistências. |
+| Conexão e esquema | A conexão com MySQL 8.0.46 funcionou. A leitura de metadados confirmou seis tabelas, três FKs e os tipos das colunas novas. `migration:show` confirmou dez migrations aplicadas. |
+| Leitura por `INNER JOIN` | Duas linhas de produtos com categoria e situação válidas. Uma tinha descrição e preço preenchidos. Duas linhas de usuários tinham situação válida. A consulta desta revisão leu apenas metadados e contagens. |
+| Regressão do bcrypt | Antes da correção, a reprodução confirmou que um hash duplo rejeitava a senha original. Depois, requisições HTTP com MySQL real verificaram cadastros, login com hash válido preexistente, edição cadastral, solicitação, redefinição e alteração direta de senha. SMTP e repositórios da seed foram simulados nesse teste. |
+| Regressão da exposição | 21 respostas HTTP com MySQL real e SMTP simulado verificaram cadastro, login, JWT, paginação, relação de situação, edição, recuperação, invalidação e erros. A falha SMTP simulada foi conferida no log. As transações dos testes com usuários temporários foram revertidas. |
+| Suíte automatizada | `npm test` retornou código 1 e `Error: no test specified`; não há suíte configurada. |
 
-## 5. Parecer
+## 6. Parecer
 
-A estrutura relacional principal está confirmada. A adequação do código para descrição, preço e nome da FK está pronta para aplicação sobre o banco com o histórico atual. A conformidade física depende da execução da migration e da conferência posterior do esquema e da persistência em ambiente apropriado. A revisão da ordem de migrations para instalações vazias e as diferenças de restrições preservadas continuam abertas. O [relatório técnico](RELATORIO_TECNICO.md) registra os comandos de atualização e os requisitos operacionais.
+Os testes manuais planejados foram concluídos com os resultados esperados após as correções relatadas. A adequação de descrição, preço e nome da FK foi verificada no banco atual. Permanecem as diferenças documentadas de nulabilidade e índices, a sequência de migrations para bancos vazios e a necessidade de testes de integração permanentes. A recuperação ainda aceita uma URL definida pelo cliente, distingue e-mails cadastrados, armazena a chave sem prazo de expiração e depende das condições de entrega SMTP. As rotas de usuários autenticam o JWT sem impor autorização por papel ou propriedade. O [relatório técnico](RELATORIO_TECNICO.md) reúne os requisitos operacionais e a revisão do README.

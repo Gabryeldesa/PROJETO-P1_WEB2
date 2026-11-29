@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, BeforeInsert, BeforeUpdate } from "typeorm"
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn } from "typeorm"
 import { Situations } from "./Situations"
 import bcrypt from "bcryptjs"
 
@@ -16,10 +16,10 @@ export class Users {
     @Column({ unique: true })
     email!: string;
 
-    @Column({ unique: true })
+    @Column({ unique: true, select: false })
     password!: string;
 
-    @Column({ type: "varchar", nullable: true, unique: true })
+    @Column({ type: "varchar", nullable: true, unique: true, select: false })
     recoverPassword?: string | null;
 
     @ManyToOne(() => Situations, (situation) => situation.users, { nullable: false, onDelete: "CASCADE" })
@@ -32,13 +32,14 @@ export class Users {
     @Column({ type: "timestamp", default: () => "CURRENT_TIMESTAMP", onUpdate: "CURRENT_TIMESTAMP" })
     updatedAt!: Date;
 
-    @BeforeInsert()
-    @BeforeUpdate()
-    async hashPassword(): Promise<void> {
-        if (this.password) {
-            const salt = await bcrypt.genSalt(10);
-            this.password = await bcrypt.hash(this.password, salt);
-        }
+    toJSON() {
+        const { id, name, slug, email, situation, createdAt, updatedAt } = this;
+
+        return { id, name, slug, email, situation, createdAt, updatedAt };
+    }
+
+    static async hashPassword(password: string): Promise<string> {
+        return bcrypt.hash(password, 10);
     }
 
     async comparePassword(password: string): Promise<boolean> {
