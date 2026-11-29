@@ -13,6 +13,12 @@ export class Products {
     @Column({ unique: true })
     slug!: string;
 
+    @Column({ type: "longtext", nullable: true })
+    description!: string | null
+
+    @Column({ type: "decimal", precision: 65, scale: 2, nullable: true })
+    price!: number | string | null
+
     @Column()
     productSituationId!: number
 

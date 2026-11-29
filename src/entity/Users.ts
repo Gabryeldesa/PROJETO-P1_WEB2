@@ -2,7 +2,7 @@ import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, BeforeIn
 import { Situations } from "./Situations"
 import bcrypt from "bcryptjs"
 
-@Entity("Users")
+@Entity("users")
 export class Users {
     @PrimaryGeneratedColumn()
     id!: number;
@@ -22,8 +22,8 @@ export class Users {
     @Column({ type: "varchar", nullable: true, unique: true })
     recoverPassword?: string | null;
 
-    @ManyToOne(() => Situations, (situation) => situation.users)
-    @JoinColumn({ name: "situation_id" })
+    @ManyToOne(() => Situations, (situation) => situation.users, { nullable: false, onDelete: "CASCADE" })
+    @JoinColumn({ name: "situationId" })
     situation!: Situations;
 
     @Column({ type: "timestamp", default: () => "CURRENT_TIMESTAMP" })
